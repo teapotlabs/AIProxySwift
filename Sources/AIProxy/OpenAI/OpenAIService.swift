@@ -241,20 +241,26 @@ import Foundation
     ///                    https://platform.openai.com/docs/api-reference/realtime-client-events/session/update#realtime-client-events/session/update-session
     ///   - logLevel: The threshold level that this library begins emitting log messages.
     ///               For example, if you set this to `info`, then you'll see all `info`, `warning`, `error`, and `critical` logs.
+    ///   - useGAEndpoint: Defaults to `false` (Beta endpoint with the `openai-beta: realtime=v1` header).
+    ///                    Set to `true` for GA-only models like `gpt-realtime-2` — the `openai-beta`
+    ///                    header is omitted so OpenAI routes the call through the GA Realtime API.
+    ///                    Beta-only models will be rejected by the GA endpoint and vice versa.
     ///
     /// - Returns: A realtime session manager that the caller can send and receive messages with.
     public func realtimeSession(
         model: String,
         configuration: OpenAIRealtimeSessionConfiguration,
-        logLevel: AIProxyLogLevel
+        logLevel: AIProxyLogLevel,
+        useGAEndpoint: Bool = false
     ) async throws -> OpenAIRealtimeSession {
         AIProxyLogLevel.callerDesiredLogLevel = logLevel
+        let additionalHeaders: [String: String] = useGAEndpoint
+            ? [:]
+            : ["openai-beta": "realtime=v1"]
         let request = try await self.requestBuilder.plainGET(
             path: "/v1/realtime?model=\(model)",
             secondsToWait: 60,
-            additionalHeaders: [
-                "openai-beta": "realtime=v1"
-            ]
+            additionalHeaders: additionalHeaders
         )
         return OpenAIRealtimeSession(
             webSocketTask: self.serviceNetworker.urlSession.webSocketTask(with: request),

@@ -171,6 +171,16 @@ nonisolated private let kWebsocketDisconnectedEarlyThreshold: TimeInterval = 3
             logIf(.error)?.error("Received error from OpenAI websocket: \(errorBody)")
             self.continuation?.yield(.error(errorBody))
         case "session.created":
+            // Surface OpenAI's server-confirmed model name so callers can
+            // verify what the connection actually resolved to. The typed
+            // .sessionCreated enum case doesn't carry a payload, and the
+            // generic debug logger only prints the message type without
+            // the body — so without this line there's no way for the iOS
+            // app to see the model from the API's own confirmation.
+            if let session = json["session"] as? [String: Any] {
+                let model = session["model"] as? String ?? "<unknown>"
+                logIf(.info)?.info("[OpenAIRealtimeSession] session.created — model: \(model)")
+            }
             self.continuation?.yield(.sessionCreated)
         case "session.updated":
             self.continuation?.yield(.sessionUpdated)

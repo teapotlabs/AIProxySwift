@@ -264,7 +264,8 @@ import Foundation
         )
         return OpenAIRealtimeSession(
             webSocketTask: self.serviceNetworker.urlSession.webSocketTask(with: request),
-            sessionConfiguration: configuration
+            sessionConfiguration: configuration,
+            useGAEndpoint: useGAEndpoint
         )
     }
 

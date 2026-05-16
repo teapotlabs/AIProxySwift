@@ -20,10 +20,19 @@ nonisolated private let kWebsocketDisconnectedEarlyThreshold: TimeInterval = 3
 
     init(
         webSocketTask: URLSessionWebSocketTask,
-        sessionConfiguration: OpenAIRealtimeSessionConfiguration
+        sessionConfiguration: OpenAIRealtimeSessionConfiguration,
+        useGAEndpoint: Bool = false
     ) {
         self.webSocketTask = webSocketTask
-        self.sessionConfiguration = sessionConfiguration
+        // GA's session.update requires `session.type = "realtime"`. Inject
+        // it here so callers don't have to remember when they flip GA on.
+        // For Beta we leave the config alone — the field would be ignored
+        // anyway, but no point sending it.
+        if useGAEndpoint, sessionConfiguration.type == nil {
+            self.sessionConfiguration = sessionConfiguration.withType("realtime")
+        } else {
+            self.sessionConfiguration = sessionConfiguration
+        }
 
         Task {
             await self.sendMessage(OpenAIRealtimeSessionUpdate(session: self.sessionConfiguration))

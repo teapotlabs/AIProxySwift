@@ -113,6 +113,12 @@ nonisolated public struct OpenAIRealtimeSessionConfiguration: Encodable, Sendabl
     /// changed once the model has responded with audio at least once.
     public let voice: String?
 
+    /// Session type. The GA Realtime API requires `"realtime"` (or `"transcription"`)
+    /// here; the Beta endpoint omits this field. Default is nil so existing
+    /// Beta callers are unaffected. `OpenAIRealtimeSession` will inject
+    /// `"realtime"` automatically when initialized with `useGAEndpoint: true`.
+    public let type: String?
+
     private enum CodingKeys: String, CodingKey {
         case inputAudioFormat = "input_audio_format"
         case inputAudioNoiseReduction = "input_audio_noise_reduction"
@@ -127,6 +133,7 @@ nonisolated public struct OpenAIRealtimeSessionConfiguration: Encodable, Sendabl
         case toolChoice = "tool_choice"
         case turnDetection = "turn_detection"
         case voice
+        case type
     }
 
     public init(
@@ -142,7 +149,8 @@ nonisolated public struct OpenAIRealtimeSessionConfiguration: Encodable, Sendabl
         tools: [OpenAIRealtimeSessionConfiguration.Tool]? = nil,
         toolChoice: OpenAIRealtimeSessionConfiguration.ToolChoice? = nil,
         turnDetection: OpenAIRealtimeSessionConfiguration.TurnDetection? = nil,
-        voice: String? = nil
+        voice: String? = nil,
+        type: String? = nil
     ) {
         self.inputAudioFormat = inputAudioFormat
         self.inputAudioNoiseReduction = inputAudioNoiseReduction
@@ -157,6 +165,29 @@ nonisolated public struct OpenAIRealtimeSessionConfiguration: Encodable, Sendabl
         self.toolChoice = toolChoice
         self.turnDetection = turnDetection
         self.voice = voice
+        self.type = type
+    }
+
+    /// Returns a copy with the `type` field set. Used by `OpenAIRealtimeSession`
+    /// to inject `"realtime"` when running against the GA endpoint without
+    /// requiring callers to remember to set it.
+    public func withType(_ newType: String?) -> OpenAIRealtimeSessionConfiguration {
+        return OpenAIRealtimeSessionConfiguration(
+            inputAudioFormat: self.inputAudioFormat,
+            inputAudioNoiseReduction: self.inputAudioNoiseReduction,
+            inputAudioTranscription: self.inputAudioTranscription,
+            instructions: self.instructions,
+            maxResponseOutputTokens: self.maxResponseOutputTokens,
+            modalities: self.modalities,
+            outputAudioFormat: self.outputAudioFormat,
+            speed: self.speed,
+            temperature: self.temperature,
+            tools: self.tools,
+            toolChoice: self.toolChoice,
+            turnDetection: self.turnDetection,
+            voice: self.voice,
+            type: newType
+        )
     }
 }
 

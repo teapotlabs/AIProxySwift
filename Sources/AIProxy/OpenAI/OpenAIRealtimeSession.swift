@@ -152,7 +152,9 @@ nonisolated private let kWebsocketDisconnectedEarlyThreshold: TimeInterval = 3
             self.continuation?.yield(.sessionCreated)
         case "session.updated":
             self.continuation?.yield(.sessionUpdated)
-        case "response.audio.delta":
+        // Audio delta — Beta sends "response.audio.delta", GA renamed to
+        // "response.output_audio.delta". Same payload shape in both.
+        case "response.audio.delta", "response.output_audio.delta":
             if let base64Audio = json["delta"] as? String {
                 self.continuation?.yield(.responseAudioDelta(base64Audio))
             }
@@ -166,14 +168,17 @@ nonisolated private let kWebsocketDisconnectedEarlyThreshold: TimeInterval = 3
                let callId = json["call_id"] as? String {
                 self.continuation?.yield(.responseFunctionCallArgumentsDone(name, arguments, callId))
             }
-        
-        // New cases for handling transcription messages
-        case "response.audio_transcript.delta":
+
+        // AI transcript delta — Beta: "response.audio_transcript.delta",
+        // GA: "response.output_audio_transcript.delta".
+        case "response.audio_transcript.delta", "response.output_audio_transcript.delta":
             if let delta = json["delta"] as? String {
                 self.continuation?.yield(.responseTranscriptDelta(delta))
             }
-            
-        case "response.audio_transcript.done":
+
+        // AI transcript done — Beta: "response.audio_transcript.done",
+        // GA: "response.output_audio_transcript.done".
+        case "response.audio_transcript.done", "response.output_audio_transcript.done":
             if let transcript = json["transcript"] as? String {
                 self.continuation?.yield(.responseTranscriptDone(transcript))
             }

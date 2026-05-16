@@ -7,6 +7,13 @@
 
 /// Realtime session configuration
 /// https://platform.openai.com/docs/api-reference/realtime-client-events/session/update#realtime-client-events/session/update-session
+///
+/// Encoding branches on whether `type == "realtime"`:
+///   - nil  → Beta wire format (flat top-level fields, OpenAI-Beta: realtime=v1)
+///   - "realtime" → GA wire format (audio configs nested under `audio.input.*` /
+///                  `audio.output.*`, `format` becomes `{type, rate}` object,
+///                  `modalities` becomes `output_modalities`)
+/// The session injects "realtime" automatically when `useGAEndpoint: true`.
 nonisolated public struct OpenAIRealtimeSessionConfiguration: Encodable, Sendable {
 
     // TODO: Move this to an extension
@@ -119,7 +126,7 @@ nonisolated public struct OpenAIRealtimeSessionConfiguration: Encodable, Sendabl
     /// `"realtime"` automatically when initialized with `useGAEndpoint: true`.
     public let type: String?
 
-    private enum CodingKeys: String, CodingKey {
+    private enum BetaCodingKeys: String, CodingKey {
         case inputAudioFormat = "input_audio_format"
         case inputAudioNoiseReduction = "input_audio_noise_reduction"
         case inputAudioTranscription = "input_audio_transcription"
@@ -134,6 +141,123 @@ nonisolated public struct OpenAIRealtimeSessionConfiguration: Encodable, Sendabl
         case turnDetection = "turn_detection"
         case voice
         case type
+    }
+
+    private enum GACodingKeys: String, CodingKey {
+        case type
+        case instructions
+        case tools
+        case toolChoice = "tool_choice"
+        // GA renamed max_response_output_tokens → max_output_tokens.
+        // Beta still uses the longer name (handled in BetaCodingKeys).
+        case maxOutputTokens = "max_output_tokens"
+        case outputModalities = "output_modalities"
+        case audio
+    }
+
+    private enum GAAudioKeys: String, CodingKey {
+        case input
+        case output
+    }
+
+    private enum GAAudioInputKeys: String, CodingKey {
+        case format
+        case noiseReduction = "noise_reduction"
+        case transcription
+        case turnDetection = "turn_detection"
+    }
+
+    private enum GAAudioOutputKeys: String, CodingKey {
+        case format
+        case voice
+        case speed
+    }
+
+    private enum GAFormatKeys: String, CodingKey {
+        case type
+        case rate
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        if self.type == "realtime" {
+            try encodeGA(to: encoder)
+        } else {
+            try encodeBeta(to: encoder)
+        }
+    }
+
+    private func encodeBeta(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: BetaCodingKeys.self)
+        try c.encodeIfPresent(inputAudioFormat, forKey: .inputAudioFormat)
+        try c.encodeIfPresent(inputAudioNoiseReduction, forKey: .inputAudioNoiseReduction)
+        try c.encodeIfPresent(inputAudioTranscription, forKey: .inputAudioTranscription)
+        try c.encodeIfPresent(instructions, forKey: .instructions)
+        try c.encodeIfPresent(maxResponseOutputTokens, forKey: .maxResponseOutputTokens)
+        try c.encodeIfPresent(modalities, forKey: .modalities)
+        try c.encodeIfPresent(outputAudioFormat, forKey: .outputAudioFormat)
+        try c.encodeIfPresent(speed, forKey: .speed)
+        try c.encodeIfPresent(temperature, forKey: .temperature)
+        try c.encodeIfPresent(tools, forKey: .tools)
+        try c.encodeIfPresent(toolChoice, forKey: .toolChoice)
+        try c.encodeIfPresent(turnDetection, forKey: .turnDetection)
+        try c.encodeIfPresent(voice, forKey: .voice)
+        try c.encodeIfPresent(type, forKey: .type)
+    }
+
+    private func encodeGA(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: GACodingKeys.self)
+        try c.encode("realtime", forKey: .type)
+        try c.encodeIfPresent(instructions, forKey: .instructions)
+        // GA dropped session.temperature — silently skip it for GA.
+        // The Swift property stays on the struct so Beta callers are
+        // unaffected; only the wire format omits it.
+        try c.encodeIfPresent(tools, forKey: .tools)
+        try c.encodeIfPresent(toolChoice, forKey: .toolChoice)
+        try c.encodeIfPresent(maxResponseOutputTokens, forKey: .maxOutputTokens)
+        try c.encodeIfPresent(modalities, forKey: .outputModalities)
+
+        let hasInput = inputAudioFormat != nil || inputAudioNoiseReduction != nil
+            || inputAudioTranscription != nil || turnDetection != nil
+        let hasOutput = outputAudioFormat != nil || voice != nil || speed != nil
+        guard hasInput || hasOutput else { return }
+
+        var audio = c.nestedContainer(keyedBy: GAAudioKeys.self, forKey: .audio)
+        if hasInput {
+            var input = audio.nestedContainer(keyedBy: GAAudioInputKeys.self, forKey: .input)
+            if let inFmt = inputAudioFormat {
+                var fmt = input.nestedContainer(keyedBy: GAFormatKeys.self, forKey: .format)
+                try fmt.encode(Self.gaFormatType(for: inFmt), forKey: .type)
+                try fmt.encode(Self.gaFormatRate(for: inFmt), forKey: .rate)
+            }
+            try input.encodeIfPresent(inputAudioNoiseReduction, forKey: .noiseReduction)
+            try input.encodeIfPresent(inputAudioTranscription, forKey: .transcription)
+            try input.encodeIfPresent(turnDetection, forKey: .turnDetection)
+        }
+        if hasOutput {
+            var output = audio.nestedContainer(keyedBy: GAAudioOutputKeys.self, forKey: .output)
+            if let outFmt = outputAudioFormat {
+                var fmt = output.nestedContainer(keyedBy: GAFormatKeys.self, forKey: .format)
+                try fmt.encode(Self.gaFormatType(for: outFmt), forKey: .type)
+                try fmt.encode(Self.gaFormatRate(for: outFmt), forKey: .rate)
+            }
+            try output.encodeIfPresent(voice, forKey: .voice)
+            try output.encodeIfPresent(speed, forKey: .speed)
+        }
+    }
+
+    private static func gaFormatType(for fmt: AudioFormat) -> String {
+        switch fmt {
+        case .pcm16: return "audio/pcm"
+        case .g711Ulaw: return "audio/g711_ulaw"
+        case .g711Alaw: return "audio/g711_alaw"
+        }
+    }
+
+    private static func gaFormatRate(for fmt: AudioFormat) -> Int {
+        switch fmt {
+        case .pcm16: return 24000
+        case .g711Ulaw, .g711Alaw: return 8000
+        }
     }
 
     public init(

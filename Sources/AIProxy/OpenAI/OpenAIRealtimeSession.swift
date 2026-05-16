@@ -18,12 +18,15 @@ nonisolated private let kWebsocketDisconnectedEarlyThreshold: TimeInterval = 3
     private let setupTime = Date()
     let sessionConfiguration: OpenAIRealtimeSessionConfiguration
 
+    private let useGAEndpoint: Bool
+
     init(
         webSocketTask: URLSessionWebSocketTask,
         sessionConfiguration: OpenAIRealtimeSessionConfiguration,
         useGAEndpoint: Bool = false
     ) {
         self.webSocketTask = webSocketTask
+        self.useGAEndpoint = useGAEndpoint
         // GA's session.update requires `session.type = "realtime"`. Inject
         // it here so callers don't have to remember when they flip GA on.
         // For Beta we leave the config alone — the field would be ignored
@@ -59,7 +62,26 @@ nonisolated private let kWebsocketDisconnectedEarlyThreshold: TimeInterval = 3
             return
         }
         do {
-            let wsMessage = URLSessionWebSocketTask.Message.string(try encodable.serialize())
+            // GA's session.update REQUIRES session.type on every single
+            // update, not just the first one. Callers that build partial
+            // session.update payloads (e.g. route-aware noise reduction
+            // updates) construct OpenAIRealtimeSessionConfiguration without
+            // setting type, which would otherwise route through encodeBeta
+            // and produce an `audio.input.noise_reduction` payload with no
+            // type field, which GA rejects with "Missing required parameter:
+            // session.type". Re-wrap here so callers don't have to know.
+            let toSend: Encodable
+            if self.useGAEndpoint,
+               let update = encodable as? OpenAIRealtimeSessionUpdate,
+               update.session.type == nil {
+                toSend = OpenAIRealtimeSessionUpdate(
+                    eventId: update.eventId,
+                    session: update.session.withType("realtime")
+                )
+            } else {
+                toSend = encodable
+            }
+            let wsMessage = URLSessionWebSocketTask.Message.string(try toSend.serialize())
             try await self.webSocketTask.send(wsMessage)
         } catch {
             logIf(.error)?.error("Could not send message to OpenAI: \(error.localizedDescription)")

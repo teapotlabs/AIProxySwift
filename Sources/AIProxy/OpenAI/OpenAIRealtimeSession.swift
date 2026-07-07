@@ -219,6 +219,15 @@ nonisolated private let kWebsocketDisconnectedEarlyThreshold: TimeInterval = 3
             if let transcript = json["transcript"] as? String {
                 self.continuation?.yield(.inputAudioBufferTranscript(transcript))
             }
+
+        // Response completed — same event name in Beta and GA. The `usage`
+        // block is the only place the Realtime API reports token counts.
+        case "response.done":
+            let response = json["response"] as? [String: Any]
+            let responseId = response?["id"] as? String
+            let usage = (response?["usage"] as? [String: Any])
+                .map(OpenAIRealtimeResponseUsage.init(json:))
+            self.continuation?.yield(.responseDone(responseId, usage))
             
         case "conversation.item.input_audio_transcription.delta":
             if let delta = json["delta"] as? String {

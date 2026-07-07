@@ -20,4 +20,9 @@ nonisolated public enum OpenAIRealtimeMessage: Sendable {
     case inputAudioBufferTranscript(String) // "input_audio_buffer.transcript"
     case inputAudioTranscriptionDelta(String) // "conversation.item.input_audio_transcription.delta"
     case inputAudioTranscriptionCompleted(String) // "conversation.item.input_audio_transcription.completed"
+
+    // "response.done" — carries the response id and the token usage block so
+    // callers can meter realtime spend per response. Same event name in the
+    // Beta and GA APIs.
+    case responseDone(String?, OpenAIRealtimeResponseUsage?)
 }

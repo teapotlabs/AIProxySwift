@@ -89,12 +89,15 @@ extension OpenAITextToSpeechRequestBody {
         case alloy
         case ash
         case ballad
+        case cedar
         case coral
         case echo
         case fable
+        case marin
         case onyx
         case nova
         case sage
         case shimmer
+        case verse
     }
 }

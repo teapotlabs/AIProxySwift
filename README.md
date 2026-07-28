@@ -1373,7 +1373,10 @@ final class RealtimeManager {
         // Set to false if you want your user to speak first
         let aiSpeaksFirst = true
 
-        let audioController = try await AudioController(modes: [.playback, .record])
+        let audioController = try await AudioController(
+            modes: [.playback, .record],
+            useManualEchoCancellation: true
+        )
         let micStream = try audioController.micStream()
 
         // Start the realtime session:
@@ -1382,7 +1385,7 @@ final class RealtimeManager {
             inputAudioTranscription: .init(model: "whisper-1"),
             instructions: "You are a tour guide of Yosemite national park",
             maxResponseOutputTokens: .int(4096),
-            modalities: [.audio, .text],
+            modalities: [.audio],
             outputAudioFormat: .pcm16,
             temperature: 0.7,
             turnDetection: .init(
@@ -1392,7 +1395,7 @@ final class RealtimeManager {
         )
 
         let realtimeSession = try await openAIService.realtimeSession(
-            model: "gpt-4o-mini-realtime-preview-2024-12-17",
+            model: "gpt-realtime-2",
             configuration: configuration,
             logLevel: .debug
         )
@@ -1421,8 +1424,8 @@ final class RealtimeManager {
                     } else {
                         isOpenAIReadyForAudio = true
                     }
-                case .responseAudioDelta(let base64String):
-                    audioController.playPCM16Audio(base64String: base64String)
+                case .responseAudioDelta(let delta):
+                    audioController.playPCM16Audio(base64String: delta.base64String)
                 case .inputAudioBufferSpeechStarted:
                     audioController.interruptPlayback()
                 case .responseCreated:
@@ -1444,6 +1447,30 @@ final class RealtimeManager {
         self.realtimeSession = nil
     }
 }
+```
+
+#### General Availability (GA) Realtime migration notes
+
+- OpenAI has announced Realtime beta (`OpenAI-Beta: realtime=v1`) deprecation and shutdown on 2026-05-07.
+- For `response.create`, GA uses `output_modalities` (not `modalities`).
+- The new `output_modalities` for OpenAI realtime GA (general availability) is as follows:
+  - `["audio"]` returns audio with transcript.
+  - `["text"]` returns text only.
+- For voice mode with built-in web search, use GA tool (`.webSearch`) and specify `.auto` for toolChoice to let the model decide when to use it.
+
+```swift
+let configuration = OpenAIRealtimeSessionConfiguration(
+    outputModalities: [.audio],
+    voice: .builtin("alloy"),
+    tools: [.webSearch(.init(searchContextSize: .medium))],
+    toolChoice: .auto
+)
+
+let session = try await openAIService.realtimeSession(
+    model: "gpt-realtime",
+    configuration: configuration,
+    logLevel: .info
+)
 ```
 
 ### How to make a basic request using OpenAI's Responses API
@@ -5965,6 +5992,127 @@ Use `api.mistral.ai` as the proxy domain when creating your AIProxy service in t
         print("Received non-200 status code: \(statusCode) with response body: \(responseBody)")
     } catch {
         print("Could not perform OCR request with Mistral: \(error)")
+    }
+```
+
+### How to transcribe audio with Mistral (buffered case)
+
+1. Record an audio file in quicktime and save it as "helloworld.m4a"
+2. Add the audio file to your Xcode project. Make sure it's included in your target: select your audio file in the project tree, type `cmd-opt-0` to open the inspect panel, and view `Target Membership`
+3. Run this snippet:
+
+```swift
+    import AIProxy
+
+    /* Uncomment for BYOK use cases */
+    // let mistralService = AIProxy.mistralDirectService(
+    //     unprotectedAPIKey: "your-mistral-key"
+    // )
+
+    /* Uncomment for all other production use cases */
+    // let mistralService = AIProxy.mistralService(
+    //     partialKey: "partial-key-from-your-developer-dashboard",
+    //     serviceURL: "service-url-from-your-developer-dashboard"
+    // )
+
+    do {
+        let url = Bundle.main.url(forResource: "helloworld", withExtension: "m4a")!
+        let requestBody = MistralTranscriptionRequestBody(
+            model: "voxtral-mini-latest",
+            file: try Data(contentsOf: url)
+        )
+        let response = try await mistralService.createTranscriptionRequest(
+            body: requestBody,
+            secondsToWait: 60
+        )
+        let transcript = response.text ?? "None"
+        print("Mistral transcribed: \(transcript)")
+        if let language = response.language {
+            print("Language: \(language)")
+        }
+        if let usage = response.usage {
+            print(
+                """
+                Used:
+                 \(usage.promptTokens ?? 0) prompt tokens
+                 \(usage.completionTokens ?? 0) completion tokens
+                 \(usage.totalTokens ?? 0) total tokens
+                 \(usage.promptAudioSeconds.map(String.init) ?? "n/a") prompt audio seconds
+                """
+            )
+        }
+    } catch AIProxyError.unsuccessfulRequest(let statusCode, let responseBody) {
+        print("Received non-200 status code: \(statusCode) with response body: \(responseBody)")
+    } catch {
+        print("Could not create mistral transcription: \(error)")
+    }
+```
+
+### How to transcribe audio with Mistral (streaming case)
+
+1. Record an audio file in quicktime and save it as "helloworld.m4a"
+2. Add the audio file to your Xcode project. Make sure it's included in your target: select your audio file in the project tree, type `cmd-opt-0` to open the inspect panel, and view `Target Membership`
+3. Run this snippet:
+
+```
+    import AIProxy
+
+    /* Uncomment for BYOK use cases */
+    // let mistralService = AIProxy.mistralDirectService(
+    //     unprotectedAPIKey: "your-mistral-key"
+    // )
+
+    /* Uncomment for all other production use cases */
+    // let mistralService = AIProxy.mistralService(
+    //     partialKey: "partial-key-from-your-developer-dashboard",
+    //     serviceURL: "service-url-from-your-developer-dashboard"
+    // )
+
+    do {
+        let url = Bundle.main.url(forResource: "helloworld", withExtension: "m4a")!
+        let requestBody = MistralTranscriptionRequestBody(
+            model: "voxtral-mini-latest",
+            file: try Data(contentsOf: url),
+            timestampGranularities: [.segment]
+        )
+        let stream = try await mistralService.streamingTranscriptionRequest(
+            body: requestBody,
+            secondsToWait: 60
+        )
+        var assembled = ""
+        for try await event in stream {
+            switch event {
+            case .textDelta(let delta):
+                let text = delta.text ?? ""
+                assembled += text
+                print(text, terminator: "")
+            case .language(let language):
+                print("\nLanguage: \(language.audioLanguage ?? "unknown")")
+            case .segment(let segment):
+                print(
+                    "\nSegment [\(segment.start.map { String($0) } ?? "?")-\(segment.end.map { String($0) } ?? "?")]: \(segment.text ?? "")"
+                )
+            case .done(let done):
+                print("Done: \(done.text ?? assembled)")
+                if let usage = done.usage {
+                    print(
+                        """
+                        Used:
+                         \(usage.promptTokens ?? 0) prompt tokens
+                         \(usage.completionTokens ?? 0) completion tokens
+                         \(usage.totalTokens ?? 0) total tokens
+                         \(usage.promptAudioSeconds.map(String.init) ?? "n/a") prompt audio seconds
+                        """
+                    )
+                }
+            case .futureProof:
+                print("Received new streaming event from mistral that we don't understand")
+            }
+        }
+    } catch AIProxyError.unsuccessfulRequest(let statusCode, let responseBody) {
+        print("Received non-200 status code: \(statusCode) with response body: \(responseBody)")
+    } catch {
+        print("Could not create mistral streaming transcription: \(error)")
     }
 ```
 

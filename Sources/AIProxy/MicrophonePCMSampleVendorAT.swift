@@ -9,6 +9,7 @@
 
 @preconcurrency import AVFoundation
 import AudioToolbox
+import CoreAudio
 import Foundation
 
 nonisolated private let kVoiceProcessingInputSampleRate: Double = 44100
@@ -66,13 +67,19 @@ nonisolated private let kEchoGuardBargeInHoldSeconds: TimeInterval = 1.0
     private let microphonePCMSampleVendorCommon = MicrophonePCMSampleVendorCommon()
     private var continuation: AsyncStream<AVAudioPCMBuffer>.Continuation?
     private var audioEngine: AVAudioEngine?
+    private let shouldEnableSpeakerBusForAEC: Bool
     private var outputLikelyActiveUntilUptime: TimeInterval = 0
     private var outputSmoothedRMS: Float = 0
     private var micLoudFrameStreak = 0
     private var bargeInOpenUntilUptime: TimeInterval = 0
 
-    public init(audioEngine: AVAudioEngine? = nil) {
+    public init(
+        audioEngine: AVAudioEngine? = nil,
+        useManualEchoCancellation: Bool = false
+    ) {
         self.audioEngine = audioEngine
+        self.shouldEnableSpeakerBusForAEC = useManualEchoCancellation
+                                           && (audioEngine?.isInManualRenderingMode ?? false)
     }
 
     deinit {
@@ -115,18 +122,13 @@ nonisolated private let kEchoGuardBargeInHoldSeconds: TimeInterval = 1.0
             )
         }
 
-        #if os(iOS) // iOS-first guard: non-iOS behavior has not been validated for this path yet.
-        let shouldEnableSpeakerBusForAEC = audioEngine?.isInManualRenderingMode ?? false
-        #else
-        let shouldEnableSpeakerBusForAEC = true
-        #endif
-        var one_output: UInt32 = shouldEnableSpeakerBusForAEC ? 1 : 0
+        var oneOutput: UInt32 = self.shouldEnableSpeakerBusForAEC ? 1 : 0
         err = AudioUnitSetProperty(audioUnit,
                                    kAudioOutputUnitProperty_EnableIO,
                                    kAudioUnitScope_Output,
                                    0,
-                                   &one_output,
-                                   UInt32(MemoryLayout.size(ofValue: one_output)))
+                                   &oneOutput,
+                                   UInt32(MemoryLayout.size(ofValue: oneOutput)))
 
         guard err == noErr else {
             throw MicrophonePCMSampleVendorError.couldNotConfigureAudioUnit(
@@ -255,7 +257,6 @@ nonisolated private let kEchoGuardBargeInHoldSeconds: TimeInterval = 1.0
             )
         }
 
-        #if os(iOS) // iOS-first guard: non-iOS behavior has not been validated for this path yet.
         // Make voice processing explicit so route changes do not accidentally bypass AEC.
         var disableBypass: UInt32 = 0
         err = AudioUnitSetProperty(
@@ -283,11 +284,10 @@ nonisolated private let kEchoGuardBargeInHoldSeconds: TimeInterval = 1.0
         if err != noErr {
             logIf(.warning)?.warning("Could not disable VPIO AGC: \(err)")
         }
-        #endif
 
         // If we have an AVAudioEngine in manual rendering mode, set up the VPIO output bus
         // to pull rendered audio. This gives the VPIO visibility into playback for AEC.
-        if shouldEnableSpeakerBusForAEC, audioEngine != nil {
+        if self.shouldEnableSpeakerBusForAEC, self.audioEngine != nil {
             var outputFormat = AudioStreamBasicDescription(
                 mSampleRate: kVoiceProcessingInputSampleRate,  // 44100
                 mFormatID: kAudioFormatLinearPCM,
@@ -395,11 +395,10 @@ nonisolated private let kEchoGuardBargeInHoldSeconds: TimeInterval = 1.0
             return
         }
 
-        #if os(iOS) // iOS-first guard: non-iOS behavior has not been validated for this path yet.
-        if self.shouldSuppressLikelyEchoInput(bufferList: bufferList, frameCount: inNumberFrames) {
+        if self.shouldEnableSpeakerBusForAEC
+            && self.shouldSuppressLikelyEchoInput(bufferList: bufferList, frameCount: inNumberFrames) {
             return
         }
-        #endif
 
         guard let audioFormat = AVAudioFormat(
             commonFormat: .pcmFormatInt16,
@@ -448,17 +447,16 @@ nonisolated private let kEchoGuardBargeInHoldSeconds: TimeInterval = 1.0
             for i in 0..<buf.count {
                 memset(buf[i].mData, 0, Int(buf[i].mDataByteSize))
             }
-            #if os(iOS) // iOS-first guard: non-iOS behavior has not been validated for this path yet.
-            self.noteRenderedOutput(ioData, frameCount: inNumberFrames)
-            #endif
+            if self.shouldEnableSpeakerBusForAEC {
+                self.noteRenderedOutput(ioData, frameCount: inNumberFrames)
+            }
             return
         }
-        #if os(iOS) // iOS-first guard: non-iOS behavior has not been validated for this path yet.
-        self.noteRenderedOutput(ioData, frameCount: inNumberFrames)
-        #endif
+        if self.shouldEnableSpeakerBusForAEC {
+            self.noteRenderedOutput(ioData, frameCount: inNumberFrames)
+        }
     }
 
-    #if os(iOS) // iOS-first guard: non-iOS behavior has not been validated for this path yet.
     private func noteRenderedOutput(
         _ ioData: UnsafeMutablePointer<AudioBufferList>,
         frameCount: UInt32
@@ -563,7 +561,6 @@ nonisolated private let kEchoGuardBargeInHoldSeconds: TimeInterval = 1.0
         }
         return sqrt(sumSquares / Float(sampleCount))
     }
-    #endif
 }
 
 // NOTE:
